@@ -132,6 +132,7 @@ class Sarana(Base):
     ID_Sarana = Column(String, primary_key=True)
     Nama_Sarana = Column(String)
     No_Sarana = Column(String)
+    Type_Sarana = Column(String(20), default='BOX', nullable=False)
     Vendor = Column(String, default='-')
     Status_Saat_Ini = Column(String, default='AT_API')
     Customer = Column(String(100), default='', nullable=False)
@@ -146,6 +147,24 @@ class LogScan(Base):
     Vendor = Column(String, default='-')
     Waktu_Scan = Column(DateTime, default=now)
     Customer = Column(String(100), default='', nullable=False)
+
+class RepairType(Base):
+    __tablename__ = 'repair_types'
+
+    name = Column(String(100), primary_key=True)
+    active = Column(Integer, default=1, nullable=False)
+    created_at = Column(DateTime, default=now)
+
+class RepairLog(Base):
+    __tablename__ = 'repair_logs'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    ID_Sarana = Column(String, nullable=False, index=True)
+    Jenis_Repair = Column(Text, nullable=False)
+    PIC = Column(String(100), nullable=False)
+    Nama_Sarana = Column(String(150), nullable=False)
+    Type_Sarana = Column(String(20), default='BOX', nullable=False)
+    Waktu_Scan = Column(DateTime, default=now, nullable=False, index=True)
 
 class User(Base):
     __tablename__ = 'users'
@@ -269,6 +288,7 @@ def migrate_tracking_v2(connection):
             'Customer': "VARCHAR(100) NOT NULL DEFAULT ''",
             'Last_Scan_At': 'TIMESTAMP NULL',
             'API_Received_At': 'TIMESTAMP NULL',
+            'Type_Sarana': "VARCHAR(20) NOT NULL DEFAULT 'BOX'",
         },
         'log_scan': {
             'Customer': "VARCHAR(100) NOT NULL DEFAULT ''",
@@ -337,6 +357,19 @@ def migrate_tracking_v2(connection):
 
     backfill_api_received_at(connection)
 
+    # Data lama belum memiliki tipe. ID/nama dengan pola kereta atau trolley
+    # diidentifikasi sebagai KERETA, sisanya tetap BOX.
+    if ('master_sarana', 'Type_Sarana') in added:
+        with Session(bind=connection) as session:
+            for unit in session.query(Sarana):
+                identity = f'{unit.ID_Sarana or ""} {unit.Nama_Sarana or ""}'.upper()
+                unit.Type_Sarana = (
+                    'KERETA'
+                    if any(token in identity for token in ('KERETA', 'TROLLEY', '-KR-'))
+                    else 'BOX'
+                )
+            session.flush()
+
 def init_db():
     # Lock PostgreSQL juga melindungi inisialisasi beberapa cold start sekaligus.
     with engine.begin() as connection:
@@ -372,3 +405,14 @@ def init_db():
                 ):
                     admin.password_view = encrypt_password_view(password)
                     session.flush()
+
+            if not session.query(RepairType).first():
+                for name in (
+                    'Perbaikan Roda',
+                    'Perbaikan Handle',
+                    'Pengelasan Rangka',
+                    'Penggantian Label',
+                    'Pengecatan Ulang',
+                ):
+                    session.add(RepairType(name=name))
+                session.flush()

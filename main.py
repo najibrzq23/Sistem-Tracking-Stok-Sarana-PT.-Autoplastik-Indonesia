@@ -10,7 +10,7 @@ import logging
 import hmac
 from io import BytesIO
 from urllib.parse import urlparse
-from database import (VendorRecord, DeletedVendor, CustomerRecord,)
+from database import (VendorRecord, DeletedVendor, CustomerRecord, RepairType, RepairLog,)
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Form, Request, BackgroundTasks, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
@@ -58,10 +58,10 @@ async def access_control(request: Request, call_next):
             request.state.actor = user.username
             request.state.role = user.role
             request.state.user = public_user(user)
-            admin_paths = ['/api/admin/users','/api/admin/sarana/','/api/sync']
+            admin_paths = ['/api/admin/users','/api/admin/sarana/','/api/admin/repair/','/api/sync']
             if any(path.startswith(p) for p in admin_paths) and user.role != 'admin':
                 return JSONResponse({'message':'Akses khusus admin.'}, status_code=403)
-            if path in ['/api/scan','/api/finish-vendor-unloading','/api/finish-api-unloading','/api/finish-customer-unloading','/api/unloading/preview','/api/sheets/drain'] and user.role not in ['admin','member']:
+            if path in ['/api/scan','/api/repair','/api/finish-vendor-unloading','/api/finish-api-unloading','/api/finish-customer-unloading','/api/unloading/preview','/api/sheets/drain'] and user.role not in ['admin','member']:
                 return JSONResponse({'message':'Akses khusus operator atau admin.'}, status_code=403)
     response = await call_next(request)
     if path.startswith('/api/'):
@@ -356,6 +356,7 @@ def unit_dict(unit):
         'ID_Sarana': unit.ID_Sarana,
         'Nama_Sarana': escaped(unit.Nama_Sarana),
         'No_Sarana': escaped(unit.No_Sarana),
+        'Type_Sarana': escaped(unit.Type_Sarana or 'BOX'),
         'Lokasi_Mitra': escaped(
             current_partner(unit) or '-'
         ),
@@ -676,6 +677,7 @@ def export_master_xlsx(request: Request):
         'ID Sarana',
         'Nama Sarana',
         'No',
+        'Type',
         'Vendor / Customer',
         'Status',
         'Scan Terakhir',
@@ -688,6 +690,7 @@ def export_master_xlsx(request: Request):
                 excel_value(unit.ID_Sarana),
                 excel_value(unit.Nama_Sarana),
                 excel_value(unit.No_Sarana),
+                excel_value(unit.Type_Sarana or 'BOX'),
                 excel_value(current_partner(unit) or '-'),
                 excel_value(unit.Status_Saat_Ini or '-'),
                 excel_value(
@@ -970,9 +973,11 @@ def add_batch(
     prefix_id: str = Form(...),
     nama_sarana: str = Form(...),
     qty: int = Form(...),
+    type_sarana: str = Form(...),
 ):
     prefix = prefix_id.strip().upper()
     name = nama_sarana.strip()
+    sarana_type = type_sarana.strip().upper()
 
     require(
         bool(re.fullmatch(
@@ -987,6 +992,7 @@ def add_batch(
         and 0 < len(name) <= 150,
         'Jumlah 1–100 dan nama wajib diisi.',
     )
+    require(sarana_type in ('BOX', 'KERETA'), 'Type sarana harus Box atau Kereta.')
 
     items = []
 
@@ -1013,6 +1019,7 @@ def add_batch(
                 ID_Sarana=f'{prefix}-{number:03d}',
                 Nama_Sarana=name,
                 No_Sarana=str(number),
+                Type_Sarana=sarana_type,
                 Vendor='',
                 Customer='',
                 Status_Saat_Ini='AT_API',
@@ -1032,6 +1039,7 @@ def add_batch(
                 'ID_Sarana': unit.ID_Sarana,
                 'Nama_Sarana': name,
                 'No_Sarana': str(number),
+                'Type_Sarana': sarana_type,
                 'Vendor_Customer': '',
                 'Status_Saat_Ini': 'AT_API',
                 'Scan_Terakhir': '',
@@ -1227,6 +1235,172 @@ def scan(
         'message': f'Scan tersimpan: {target}.',
     }
 
+
+def active_repair_names(session):
+    return [
+        name for (name,) in session.query(RepairType.name).filter_by(active=1).order_by(RepairType.name)
+    ]
+
+
+def repair_types_value(raw):
+    try:
+        values = json.loads(raw)
+    except (TypeError, ValueError):
+        values = []
+    return values if isinstance(values, list) else []
+
+
+@app.get('/api/repair/types')
+def repair_types():
+    with SessionLocal() as session:
+        return {'status': 'success', 'types': active_repair_names(session)}
+
+
+@app.post('/api/admin/repair/types')
+def create_repair_type(name: str = Form(...)):
+    value = ' '.join(name.strip().split())
+    require(bool(re.fullmatch(r'[A-Za-z0-9À-ÿ][A-Za-z0-9À-ÿ .,&()/_-]{1,99}', value)),
+            'Nama repair tidak valid. Gunakan 2–100 karakter.')
+    with SessionLocal() as session:
+        lock_writes(session)
+        existing = session.query(RepairType).filter(func.lower(RepairType.name) == value.lower()).first()
+        require(not existing or existing.active != 1, 'Jenis repair sudah tersedia.', 409)
+        if existing:
+            existing.active = 1
+        else:
+            session.add(RepairType(name=value))
+        session.commit()
+    return {'status': 'success', 'message': 'Jenis repair berhasil ditambahkan.'}
+
+
+@app.post('/api/admin/repair/types/delete')
+def delete_repair_type(name: str = Form(...)):
+    with SessionLocal() as session:
+        lock_writes(session)
+        item = session.get(RepairType, name.strip())
+        require(item is not None and item.active == 1, 'Jenis repair tidak ditemukan.', 404)
+        item.active = 0
+        session.commit()
+    return {'status': 'success', 'message': 'Jenis repair dihapus dari pilihan. Riwayat tetap tersimpan.'}
+
+
+@app.post('/api/repair')
+def save_repair(
+    request: Request,
+    id_sarana: str = Form(...),
+    type_sarana: str = Form(...),
+    jenis_repair: str = Form(...),
+):
+    selected_type = type_sarana.strip().upper()
+    require(selected_type in ('BOX', 'KERETA'), 'Pilihan Box / Kereta tidak valid.')
+    try:
+        selected_repairs = json.loads(jenis_repair)
+    except (TypeError, ValueError):
+        selected_repairs = None
+    require(isinstance(selected_repairs, list) and selected_repairs,
+            'Pilih minimal satu jenis repair sebelum scan.')
+    require(len(selected_repairs) <= 20 and all(isinstance(value, str) for value in selected_repairs),
+            'Pilihan jenis repair tidak valid.')
+
+    with SessionLocal() as session:
+        lock_writes(session)
+        unit = session.get(Sarana, id_sarana.strip())
+        require(unit is not None, 'ID sarana tidak terdaftar.', 404)
+        require(not (unit.Status_Saat_Ini or '').startswith('DELETED'), 'Sarana sudah dihapus dari stok aktif.', 409)
+        require((unit.Type_Sarana or 'BOX').upper() == selected_type,
+                f'Type sarana ini adalah {(unit.Type_Sarana or "BOX").title()}, bukan {selected_type.title()}.', 409)
+        available = set(active_repair_names(session))
+        cleaned = list(dict.fromkeys(value.strip() for value in selected_repairs if value.strip()))
+        require(cleaned and all(value in available for value in cleaned), 'Jenis repair tidak tersedia.')
+        log = RepairLog(
+            ID_Sarana=unit.ID_Sarana,
+            Jenis_Repair=json.dumps(cleaned, ensure_ascii=False),
+            PIC=request.state.actor,
+            Nama_Sarana=unit.Nama_Sarana or '',
+            Type_Sarana=selected_type,
+            Waktu_Scan=now(),
+        )
+        session.add(log)
+        session.commit()
+    return {'status': 'success', 'message': f'Repair {id_sarana.strip()} tersimpan ({len(cleaned)} jenis).'}
+
+
+@app.get('/api/repair/logs')
+def repair_logs(start_date: str = None, end_date: str = None):
+    with SessionLocal() as session:
+        query = session.query(RepairLog)
+        if start_date:
+            query = query.filter(RepairLog.Waktu_Scan >= datetime.datetime.strptime(start_date, '%Y-%m-%d'))
+        if end_date:
+            end = datetime.datetime.strptime(end_date, '%Y-%m-%d') + datetime.timedelta(days=1)
+            query = query.filter(RepairLog.Waktu_Scan < end)
+        rows = query.order_by(RepairLog.id.desc()).limit(1000).all()
+        return {'status': 'success', 'logs': [{
+            'id': row.id,
+            'ID_Sarana': row.ID_Sarana,
+            'Jenis_Repair': [escaped(value) for value in repair_types_value(row.Jenis_Repair)],
+            'PIC': escaped(row.PIC),
+            'Nama_Sarana': escaped(row.Nama_Sarana),
+            'Type_Sarana': escaped(row.Type_Sarana),
+            'Waktu_Scan': row.Waktu_Scan.strftime('%Y-%m-%d %H:%M:%S'),
+        } for row in rows]}
+
+
+@app.get('/api/admin/repair/master')
+def repair_master():
+    with SessionLocal() as session:
+        latest = {}
+        for row in session.query(RepairLog).order_by(RepairLog.Waktu_Scan.desc(), RepairLog.id.desc()):
+            latest.setdefault(row.ID_Sarana, row)
+        rows = []
+        for unit in session.query(Sarana).filter(~Sarana.Status_Saat_Ini.startswith('DELETED')).order_by(Sarana.ID_Sarana):
+            repair = latest.get(unit.ID_Sarana)
+            rows.append({
+                'ID_Sarana': unit.ID_Sarana,
+                'Nama_Sarana': escaped(unit.Nama_Sarana),
+                'No_Sarana': escaped(unit.No_Sarana),
+                'Type_Sarana': escaped(unit.Type_Sarana or 'BOX'),
+                'Status': 'CLOSED' if repair else '-',
+                'Detail_Repair': [escaped(value) for value in repair_types_value(repair.Jenis_Repair)] if repair else [],
+                'Terakhir_Repair': repair.Waktu_Scan.strftime('%Y-%m-%d %H:%M:%S') if repair else '',
+                'Days_Since_Repair': max(0, (now() - repair.Waktu_Scan).days) if repair else None,
+            })
+        return {'status': 'success', 'master': rows}
+
+
+@app.get('/api/admin/repair/export.xlsx')
+def export_repair_xlsx():
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = 'Master Data Repair'
+    sheet.append(['ID Sarana', 'Nama Sarana', 'No', 'Type', 'Status', 'Detail Repair', 'Terakhir Repair', 'Sejak Scan (hari)'])
+    with SessionLocal() as session:
+        latest = {}
+        for row in session.query(RepairLog).order_by(RepairLog.Waktu_Scan.desc(), RepairLog.id.desc()):
+            latest.setdefault(row.ID_Sarana, row)
+        for unit in session.query(Sarana).filter(~Sarana.Status_Saat_Ini.startswith('DELETED')).order_by(Sarana.ID_Sarana):
+            repair = latest.get(unit.ID_Sarana)
+            sheet.append([
+                unit.ID_Sarana, unit.Nama_Sarana, unit.No_Sarana, unit.Type_Sarana or 'BOX',
+                'CLOSED' if repair else '',
+                ', '.join(repair_types_value(repair.Jenis_Repair)) if repair else '',
+                repair.Waktu_Scan.strftime('%Y-%m-%d %H:%M:%S') if repair else '',
+                max(0, (now() - repair.Waktu_Scan).days) if repair else '',
+            ])
+    for cell in sheet[1]:
+        cell.fill = PatternFill('solid', fgColor='1F5FE0')
+        cell.font = Font(color='FFFFFF', bold=True)
+    sheet.freeze_panes = 'A2'
+    sheet.auto_filter.ref = sheet.dimensions
+    output = BytesIO()
+    workbook.save(output)
+    output.seek(0)
+    return StreamingResponse(output,
+        media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        headers={'Content-Disposition': f'attachment; filename="Master_Data_Repair_{now().strftime("%Y%m%d_%H%M%S")}.xlsx"'})
+
 @app.get('/api/admin/sarana/options')
 def sarana_options():
     with SessionLocal() as session:
@@ -1235,6 +1409,7 @@ def sarana_options():
                 Sarana.ID_Sarana,
                 Sarana.Nama_Sarana,
                 Sarana.No_Sarana,
+                Sarana.Type_Sarana,
                 Sarana.Status_Saat_Ini,
             )
             .filter(or_(
@@ -1251,6 +1426,7 @@ def sarana_options():
                 'ID_Sarana': row.ID_Sarana,
                 'Nama_Sarana': escaped(row.Nama_Sarana),
                 'No_Sarana': escaped(row.No_Sarana),
+                'Type_Sarana': escaped(row.Type_Sarana or 'BOX'),
                 'Status_Saat_Ini': escaped(row.Status_Saat_Ini),
             }
             for row in rows
