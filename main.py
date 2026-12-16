@@ -8,6 +8,7 @@ import secrets
 import time
 import logging
 import hmac
+from decimal import Decimal, InvalidOperation
 from io import BytesIO
 from urllib.parse import urlparse
 from database import (VendorRecord, DeletedVendor, CustomerRecord, RepairType, RepairLog,)
@@ -156,6 +157,17 @@ SCAN_LABELS = {
     '5': 'PT API ke Customer',
     '6': 'PT API dari Customer',
 }
+
+REPAIR_CATALOG = [
+    ('Plastik Vinyl', 'Meter'), ('Corrugated', 'Lbr'),
+    ('Sekat', 'Pcs'), ('Connecting Depan', 'Pcs'),
+    ('Connecting Belakang', 'Pcs'), ('Mangkok', 'Pcs'),
+    ('Besi Hollow', 'Meter'), ('Rangka', 'Pcs'),
+    ('Double Tape', 'Pcs'), ('Selang', 'Meter'),
+    ('Evafoam', 'Meter'), ('Tirai', 'Meter'), ('Cat', 'Meter'),
+    ('Stopper', 'Pcs'), ('Roda', 'Pcs'), ('Engsel', 'Pcs'),
+    ('Tali Karet', 'Pcs'),
+]
 
 
 def allowed_scans(user):
@@ -356,7 +368,7 @@ def unit_dict(unit):
         'ID_Sarana': unit.ID_Sarana,
         'Nama_Sarana': escaped(unit.Nama_Sarana),
         'No_Sarana': escaped(unit.No_Sarana),
-        'Type_Sarana': escaped(unit.Type_Sarana or 'BOX'),
+        'Type_Sarana': escaped(unit.Type_Sarana or '-'),
         'Lokasi_Mitra': escaped(
             current_partner(unit) or '-'
         ),
@@ -690,7 +702,7 @@ def export_master_xlsx(request: Request):
                 excel_value(unit.ID_Sarana),
                 excel_value(unit.Nama_Sarana),
                 excel_value(unit.No_Sarana),
-                excel_value(unit.Type_Sarana or 'BOX'),
+                excel_value(unit.Type_Sarana or ''),
                 excel_value(current_partner(unit) or '-'),
                 excel_value(unit.Status_Saat_Ini or '-'),
                 excel_value(
@@ -977,7 +989,7 @@ def add_batch(
 ):
     prefix = prefix_id.strip().upper()
     name = nama_sarana.strip()
-    sarana_type = type_sarana.strip().upper()
+    sarana_type = ' '.join(type_sarana.strip().split())
 
     require(
         bool(re.fullmatch(
@@ -992,7 +1004,7 @@ def add_batch(
         and 0 < len(name) <= 150,
         'Jumlah 1–100 dan nama wajib diisi.',
     )
-    require(sarana_type in ('BOX', 'KERETA'), 'Type sarana harus Box atau Kereta.')
+    require(0 < len(sarana_type) <= 100, 'Type sarana wajib diisi, maksimal 100 karakter.')
 
     items = []
 
@@ -1242,6 +1254,16 @@ def active_repair_names(session):
     ]
 
 
+def active_repair_types(session):
+    rows = [
+        {'name': item.name, 'unit': item.unit or 'Pcs'}
+        for item in session.query(RepairType).filter_by(active=1)
+    ]
+    order = {name: index for index, (name, _) in enumerate(REPAIR_CATALOG)}
+    rows.sort(key=lambda item: (order.get(item['name'], len(order)), item['name'].lower()))
+    return rows
+
+
 def repair_types_value(raw):
     try:
         values = json.loads(raw)
@@ -1250,25 +1272,68 @@ def repair_types_value(raw):
     return values if isinstance(values, list) else []
 
 
+def repair_detail_value(row):
+    try:
+        detail = json.loads(row.Repair_Detail or '{}')
+    except (TypeError, ValueError):
+        detail = {}
+    if not isinstance(detail, dict):
+        detail = {}
+    return detail
+
+
+def repair_detail_labels(row):
+    detail = repair_detail_value(row)
+    if detail:
+        return [
+            f"{name}: {value.get('quantity', '-')} {value.get('unit', '')}".strip()
+            for name, value in detail.items()
+            if isinstance(value, dict)
+        ]
+    return repair_types_value(row.Jenis_Repair)
+
+
 @app.get('/api/repair/types')
 def repair_types():
     with SessionLocal() as session:
-        return {'status': 'success', 'types': active_repair_names(session)}
+        return {'status': 'success', 'types': active_repair_types(session)}
+
+
+@app.get('/api/repair/unit')
+def repair_unit(id_sarana: str):
+    with SessionLocal() as session:
+        unit = session.get(Sarana, id_sarana.strip())
+        require(unit is not None, 'ID sarana tidak terdaftar.', 404)
+        require(not (unit.Status_Saat_Ini or '').startswith('DELETED'),
+                'Sarana sudah dihapus dari stok aktif.', 409)
+        return {
+            'status': 'success',
+            'unit': {
+                'ID_Sarana': unit.ID_Sarana,
+                'Nama_Sarana': escaped(unit.Nama_Sarana),
+                'Type_Sarana': escaped(unit.Type_Sarana),
+                'No_Sarana': escaped(unit.No_Sarana),
+            },
+        }
 
 
 @app.post('/api/admin/repair/types')
-def create_repair_type(name: str = Form(...)):
+def create_repair_type(name: str = Form(...), unit: str = Form(...)):
     value = ' '.join(name.strip().split())
+    repair_unit_name = ' '.join(unit.strip().split())
     require(bool(re.fullmatch(r'[A-Za-z0-9À-ÿ][A-Za-z0-9À-ÿ .,&()/_-]{1,99}', value)),
             'Nama repair tidak valid. Gunakan 2–100 karakter.')
+    require(bool(re.fullmatch(r'[A-Za-z]{1,20}', repair_unit_name)),
+            'Satuan tidak valid. Contoh: Pcs, Meter, atau Lbr.')
     with SessionLocal() as session:
         lock_writes(session)
         existing = session.query(RepairType).filter(func.lower(RepairType.name) == value.lower()).first()
         require(not existing or existing.active != 1, 'Jenis repair sudah tersedia.', 409)
         if existing:
             existing.active = 1
+            existing.unit = repair_unit_name
         else:
-            session.add(RepairType(name=value))
+            session.add(RepairType(name=value, unit=repair_unit_name))
         session.commit()
     return {'status': 'success', 'message': 'Jenis repair berhasil ditambahkan.'}
 
@@ -1288,41 +1353,54 @@ def delete_repair_type(name: str = Form(...)):
 def save_repair(
     request: Request,
     id_sarana: str = Form(...),
-    type_sarana: str = Form(...),
-    jenis_repair: str = Form(...),
+    repair_detail: str = Form(...),
 ):
-    selected_type = type_sarana.strip().upper()
-    require(selected_type in ('BOX', 'KERETA'), 'Pilihan Box / Kereta tidak valid.')
     try:
-        selected_repairs = json.loads(jenis_repair)
+        submitted_detail = json.loads(repair_detail)
     except (TypeError, ValueError):
-        selected_repairs = None
-    require(isinstance(selected_repairs, list) and selected_repairs,
-            'Pilih minimal satu jenis repair sebelum scan.')
-    require(len(selected_repairs) <= 20 and all(isinstance(value, str) for value in selected_repairs),
-            'Pilihan jenis repair tidak valid.')
+        submitted_detail = None
+    require(isinstance(submitted_detail, dict) and submitted_detail,
+            'Pilih dan isi minimal satu jenis repair.')
+    require(len(submitted_detail) <= 30, 'Pilihan jenis repair terlalu banyak.')
 
     with SessionLocal() as session:
         lock_writes(session)
         unit = session.get(Sarana, id_sarana.strip())
         require(unit is not None, 'ID sarana tidak terdaftar.', 404)
         require(not (unit.Status_Saat_Ini or '').startswith('DELETED'), 'Sarana sudah dihapus dari stok aktif.', 409)
-        require((unit.Type_Sarana or 'BOX').upper() == selected_type,
-                f'Type sarana ini adalah {(unit.Type_Sarana or "BOX").title()}, bukan {selected_type.title()}.', 409)
-        available = set(active_repair_names(session))
-        cleaned = list(dict.fromkeys(value.strip() for value in selected_repairs if value.strip()))
-        require(cleaned and all(value in available for value in cleaned), 'Jenis repair tidak tersedia.')
+        available = {
+            item.name: item.unit or 'Pcs'
+            for item in session.query(RepairType).filter_by(active=1)
+        }
+        cleaned = {}
+        for raw_name, raw_quantity in submitted_detail.items():
+            require(isinstance(raw_name, str) and raw_name in available,
+                    'Jenis repair tidak tersedia.')
+            quantity_text = str(raw_quantity).strip().replace(',', '.')
+            try:
+                quantity = Decimal(quantity_text)
+            except (InvalidOperation, ValueError):
+                raise HTTPException(400, f'Jumlah {raw_name} harus berupa angka.')
+            require(quantity.is_finite() and Decimal('0') < quantity <= Decimal('999999999'),
+                    f'Jumlah {raw_name} harus lebih dari 0.')
+            normalized = format(quantity.normalize(), 'f')
+            cleaned[raw_name] = {
+                'quantity': normalized,
+                'unit': available[raw_name],
+            }
+        require(cleaned, 'Pilih dan isi minimal satu jenis repair.')
         log = RepairLog(
             ID_Sarana=unit.ID_Sarana,
-            Jenis_Repair=json.dumps(cleaned, ensure_ascii=False),
+            Jenis_Repair=json.dumps(list(cleaned), ensure_ascii=False),
+            Repair_Detail=json.dumps(cleaned, ensure_ascii=False),
             PIC=request.state.actor,
             Nama_Sarana=unit.Nama_Sarana or '',
-            Type_Sarana=selected_type,
+            Type_Sarana=unit.Type_Sarana or '',
             Waktu_Scan=now(),
         )
         session.add(log)
         session.commit()
-    return {'status': 'success', 'message': f'Repair {id_sarana.strip()} tersimpan ({len(cleaned)} jenis).'}
+    return {'status': 'success', 'message': f'Pencatatan repair {id_sarana.strip()} tersimpan ({len(cleaned)} jenis).'}
 
 
 @app.get('/api/repair/logs')
@@ -1339,6 +1417,14 @@ def repair_logs(start_date: str = None, end_date: str = None):
             'id': row.id,
             'ID_Sarana': row.ID_Sarana,
             'Jenis_Repair': [escaped(value) for value in repair_types_value(row.Jenis_Repair)],
+            'Repair_Detail': {
+                escaped(name): {
+                    'quantity': escaped(value.get('quantity', '')),
+                    'unit': escaped(value.get('unit', '')),
+                }
+                for name, value in repair_detail_value(row).items()
+                if isinstance(value, dict)
+            },
             'PIC': escaped(row.PIC),
             'Nama_Sarana': escaped(row.Nama_Sarana),
             'Type_Sarana': escaped(row.Type_Sarana),
@@ -1359,13 +1445,179 @@ def repair_master():
                 'ID_Sarana': unit.ID_Sarana,
                 'Nama_Sarana': escaped(unit.Nama_Sarana),
                 'No_Sarana': escaped(unit.No_Sarana),
-                'Type_Sarana': escaped(unit.Type_Sarana or 'BOX'),
+                'Type_Sarana': escaped(unit.Type_Sarana or '-'),
                 'Status': 'CLOSED' if repair else '-',
-                'Detail_Repair': [escaped(value) for value in repair_types_value(repair.Jenis_Repair)] if repair else [],
+                'Detail_Repair': [escaped(value) for value in repair_detail_labels(repair)] if repair else [],
                 'Terakhir_Repair': repair.Waktu_Scan.strftime('%Y-%m-%d %H:%M:%S') if repair else '',
                 'Days_Since_Repair': max(0, (now() - repair.Waktu_Scan).days) if repair else None,
             })
         return {'status': 'success', 'master': rows}
+
+
+@app.get('/api/repair/export-pencatatan.xlsx')
+def export_repair_record_xlsx(start_date: str, end_date: str):
+    try:
+        start = datetime.datetime.strptime(start_date, '%Y-%m-%d')
+        end = datetime.datetime.strptime(end_date, '%Y-%m-%d')
+    except (TypeError, ValueError):
+        raise HTTPException(400, 'Range tanggal tidak valid.')
+    require(start <= end, 'Tanggal awal tidak boleh melebihi tanggal akhir.')
+    end_exclusive = end + datetime.timedelta(days=1)
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
+    with SessionLocal() as session:
+        active_catalog = active_repair_types(session)
+        base_names = {name for name, _ in REPAIR_CATALOG}
+        repair_catalog = [
+            {'name': name, 'unit': unit}
+            for name, unit in REPAIR_CATALOG
+        ] + [
+            item for item in active_catalog
+            if item['name'] not in base_names
+        ]
+        rows = session.query(RepairLog).filter(
+            RepairLog.Waktu_Scan >= start,
+            RepairLog.Waktu_Scan < end_exclusive,
+        ).order_by(RepairLog.Waktu_Scan, RepairLog.id).all()
+
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = 'Rekap Perbaikan Kereta'
+    total_columns = 6 + len(repair_catalog)
+    last_column = get_column_letter(total_columns)
+    pale_blue = PatternFill('solid', fgColor='D9EEF3')
+    thin = Side(style='thin', color='000000')
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    centered = Alignment(horizontal='center', vertical='center', wrap_text=True)
+
+    sheet.merge_cells(start_row=1, start_column=3, end_row=3, end_column=total_columns)
+    title = sheet.cell(1, 3, 'REKAP PERBAIKAN KERETA')
+    title.font = Font(size=16, bold=True)
+    title.alignment = centered
+    for row_number in range(1, 4):
+        for column in range(1, total_columns + 1):
+            sheet.cell(row_number, column).border = border
+
+    try:
+        from openpyxl.drawing.image import Image
+        logo = Image(str(BASE_DIR / 'static' / 'logo_api.png'))
+        logo.width, logo.height = 82, 52
+        sheet.add_image(logo, 'A1')
+    except Exception:
+        sheet['A1'] = 'PT AUTOPLASTIK\nINDONESIA'
+        sheet['A1'].alignment = centered
+        sheet['A1'].font = Font(size=8, bold=True)
+
+    sheet.merge_cells(start_row=5, start_column=7, end_row=5, end_column=total_columns)
+    sheet.cell(5, 7, 'Perbaikan').alignment = centered
+    sheet.cell(5, 7).font = Font(bold=True)
+    sheet.cell(5, 7).fill = pale_blue
+
+    base_headers = ['No', 'Tanggal', 'Nama Kereta', 'Type', 'No Sarana', 'Jumlah']
+    for column, heading in enumerate(base_headers, 1):
+        sheet.merge_cells(start_row=6, start_column=column, end_row=7, end_column=column)
+        cell = sheet.cell(6, column, heading)
+        cell.fill = pale_blue
+        cell.font = Font(bold=True)
+        cell.alignment = centered
+    for offset, item in enumerate(repair_catalog, 7):
+        name_cell = sheet.cell(6, offset, item['name'])
+        unit_cell = sheet.cell(7, offset, item['unit'])
+        for cell in (name_cell, unit_cell):
+            cell.fill = pale_blue
+            cell.font = Font(bold=True, italic=cell.row == 7)
+            cell.alignment = centered
+
+    counts = {item['name']: 0 for item in repair_catalog}
+    sums = {item['name']: Decimal('0') for item in repair_catalog}
+    parsed_rows = []
+    for row in rows:
+        detail = repair_detail_value(row)
+        parsed_rows.append((row, detail))
+        for name, value in detail.items():
+            if name not in sums or not isinstance(value, dict):
+                continue
+            try:
+                quantity = Decimal(str(value.get('quantity', '0')).replace(',', '.'))
+            except InvalidOperation:
+                continue
+            if quantity > 0:
+                counts[name] += 1
+                sums[name] += quantity
+
+    sheet.merge_cells(start_row=8, start_column=1, end_row=9, end_column=5)
+    sheet.cell(8, 6, 'Count')
+    sheet.cell(9, 6, 'Sum')
+    for offset, item in enumerate(repair_catalog, 7):
+        sheet.cell(8, offset, counts[item['name']])
+        sheet.cell(9, offset, float(sums[item['name']]))
+        sheet.cell(9, offset).number_format = '0.##'
+    for row_number in (8, 9):
+        for column in range(1, total_columns + 1):
+            cell = sheet.cell(row_number, column)
+            cell.fill = pale_blue
+            cell.font = Font(bold=True)
+            cell.alignment = centered
+
+    for index, (row, detail) in enumerate(parsed_rows, 1):
+        excel_row = 9 + index
+        values = [
+            index,
+            row.Waktu_Scan.date(),
+            row.Nama_Sarana,
+            row.Type_Sarana,
+            row.ID_Sarana.rsplit('-', 1)[-1],
+            1,
+        ]
+        for column, value in enumerate(values, 1):
+            sheet.cell(excel_row, column, value)
+        sheet.cell(excel_row, 2).number_format = 'd-mmm-yy'
+        for offset, item in enumerate(repair_catalog, 7):
+            value = detail.get(item['name'])
+            if isinstance(value, dict):
+                try:
+                    quantity = Decimal(str(value.get('quantity', '')).replace(',', '.'))
+                    sheet.cell(excel_row, offset, float(quantity))
+                    sheet.cell(excel_row, offset).number_format = '0.##'
+                except InvalidOperation:
+                    sheet.cell(excel_row, offset, '-')
+            else:
+                sheet.cell(excel_row, offset, '-')
+
+    for row_number in range(5, 10 + len(parsed_rows)):
+        for column in range(1, total_columns + 1):
+            cell = sheet.cell(row_number, column)
+            cell.border = border
+            if row_number >= 8:
+                cell.alignment = centered
+
+    widths = [6, 13, 25, 14, 13, 10] + [15] * len(repair_catalog)
+    for column, width in enumerate(widths, 1):
+        sheet.column_dimensions[get_column_letter(column)].width = width
+    sheet.row_dimensions[1].height = 22
+    sheet.row_dimensions[2].height = 22
+    sheet.row_dimensions[3].height = 22
+    sheet.row_dimensions[6].height = 32
+    sheet.freeze_panes = 'G10'
+    sheet.auto_filter.ref = f'A6:{last_column}{9 + len(parsed_rows)}'
+    sheet.sheet_view.showGridLines = False
+    sheet.page_setup.orientation = 'landscape'
+    sheet.page_setup.fitToWidth = 1
+    sheet.sheet_properties.pageSetUpPr.fitToPage = True
+    workbook.properties.title = 'Rekap Perbaikan Kereta'
+
+    output = BytesIO()
+    workbook.save(output)
+    output.seek(0)
+    filename = f'Rekap_Perbaikan_Kereta_{start_date}_s.d_{end_date}.xlsx'
+    return StreamingResponse(
+        output,
+        media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        headers={'Content-Disposition': f'attachment; filename="{filename}"'},
+    )
 
 
 @app.get('/api/admin/repair/export.xlsx')
@@ -1383,9 +1635,9 @@ def export_repair_xlsx():
         for unit in session.query(Sarana).filter(~Sarana.Status_Saat_Ini.startswith('DELETED')).order_by(Sarana.ID_Sarana):
             repair = latest.get(unit.ID_Sarana)
             sheet.append([
-                unit.ID_Sarana, unit.Nama_Sarana, unit.No_Sarana, unit.Type_Sarana or 'BOX',
+                unit.ID_Sarana, unit.Nama_Sarana, unit.No_Sarana, unit.Type_Sarana or '',
                 'CLOSED' if repair else '',
-                ', '.join(repair_types_value(repair.Jenis_Repair)) if repair else '',
+                ', '.join(repair_detail_labels(repair)) if repair else '',
                 repair.Waktu_Scan.strftime('%Y-%m-%d %H:%M:%S') if repair else '',
                 max(0, (now() - repair.Waktu_Scan).days) if repair else '',
             ])
@@ -1426,7 +1678,7 @@ def sarana_options():
                 'ID_Sarana': row.ID_Sarana,
                 'Nama_Sarana': escaped(row.Nama_Sarana),
                 'No_Sarana': escaped(row.No_Sarana),
-                'Type_Sarana': escaped(row.Type_Sarana or 'BOX'),
+                'Type_Sarana': escaped(row.Type_Sarana or '-'),
                 'Status_Saat_Ini': escaped(row.Status_Saat_Ini),
             }
             for row in rows

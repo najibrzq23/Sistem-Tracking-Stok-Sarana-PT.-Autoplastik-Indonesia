@@ -1293,7 +1293,7 @@
                             <button onclick="resetLogFilter()" class="btn btn-primary btn-sm">Sekarang</button>
                             <button onclick="exportLogsToExcel()" class="btn btn-success btn-sm">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12"></path><path d="m7 10 5 5 5-5"></path><path d="M5 21h14"></path></svg>
-                                Ekspor Excel
+                                <span id="log_export_label">Ekspor Excel</span>
                             </button>
                         </div>
                     </div>
@@ -1342,7 +1342,7 @@
                     <button class="station-tab" data-station="repair" onclick="selectStationGroup('repair')">Repair Sarana</button>
                 </div>
 
-                <div class="flex flex-col gap-3 md:flex-row md:items-center">
+                <div id="station_direction_row" class="flex flex-col gap-3 md:flex-row md:items-center">
                     <div class="segmented direction-toggle w-full md:w-[240px]" aria-label="Pilih arah scan">
                         <button class="direction-btn" data-direction="out" onclick="setStationDirection('out')">Keluar</button>
                         <button class="direction-btn" data-direction="in" onclick="setStationDirection('in')">Masuk</button>
@@ -1364,7 +1364,7 @@
                             <div class="laser-line"></div>
                             <div id="reader_container" class="w-full"></div>
                         </div>
-                        <p class="hint mt-3">Hasil kamera dikirim otomatis. Pindahkan label setelah scan berhasil.</p>
+                        <p id="station_camera_hint" class="hint mt-3">Hasil kamera dikirim otomatis. Pindahkan label setelah scan berhasil.</p>
                     </section>
 
                     <section class="app-card flex flex-col p-4 sm:p-5 lg:col-span-5">
@@ -1389,15 +1389,21 @@
                                 <p class="hint mt-2">Tujuan berlaku untuk scan berikutnya. Ganti pilihan jika tujuan berbeda.</p>
                             </div>
 
-                            <div id="repair_type_box" class="hidden">
-                                <label class="field-label">Jenis repair (dapat memilih lebih dari satu)</label>
-                                <div id="repair_type_list" class="grid grid-cols-1 gap-2 rounded-2xl border border-[#D9E6FA] bg-[#F8FBFF] p-3 sm:grid-cols-2"></div>
-                                <p class="hint mt-2">Pilih minimal satu jenis repair sebelum memindai sarana.</p>
-                            </div>
-
                             <div>
                                 <label class="field-label" for="station_id_input">Scan / Input QR Code ID Sarana</label>
                                 <input type="text" id="station_id_input" class="field font-mono text-base font-bold" placeholder="Contoh: BOX-A-001" autocomplete="off">
+                            </div>
+
+                            <div id="repair_identity" class="hidden rounded-2xl border border-[#BFD3F1] bg-[#EAF1FF] p-3">
+                                <p class="text-[10px] font-black uppercase tracking-[.08em] text-[#5B6B8A]">Sarana teridentifikasi</p>
+                                <p id="repair_identity_name" class="mt-1 text-sm font-black text-[#0B1F44]">-</p>
+                                <p id="repair_identity_meta" class="mt-1 font-mono text-xs font-bold text-[#1F5FE0]">-</p>
+                            </div>
+
+                            <div id="repair_type_box" class="hidden">
+                                <label class="field-label">Jenis dan jumlah repair</label>
+                                <div id="repair_type_list" class="grid grid-cols-1 gap-2 rounded-2xl border border-[#D9E6FA] bg-[#F8FBFF] p-3"></div>
+                                <p class="hint mt-2">Scan sarana terlebih dahulu. Centang jenis repair, lalu isi jumlah sesuai satuannya.</p>
                             </div>
 
                             <button id="station_submit_btn" onclick="submitCurrentStation()" class="btn btn-primary btn-block scan-submit-btn">Kirim ID Manual</button>
@@ -1487,7 +1493,7 @@
                             </div>
                             <div>
                                 <label class="field-label" for="repair_master_type">Type sarana</label>
-                                <select id="repair_master_type" class="field" onchange="renderRepairMasterRows()"><option value="">Semua Type</option><option value="BOX">Box</option><option value="KERETA">Kereta</option></select>
+                                <select id="repair_master_type" class="field" onchange="renderRepairMasterRows()"><option value="">Semua Type</option></select>
                             </div>
                         </div>
                     </section>
@@ -1764,7 +1770,7 @@
                 </div>
                 <div>
                     <label class="field-label" for="add_type_sarana">Type</label>
-                    <select id="add_type_sarana" required class="field"><option value="BOX">Box</option><option value="KERETA">Kereta</option></select>
+                    <input type="text" id="add_type_sarana" required maxlength="100" class="field" placeholder="Contoh: D26, VL, SU21D, Y230">
                 </div>
                 <div class="flex gap-2 pt-1">
                     <button type="button" onclick="closeAddStokModal()" class="btn btn-outline w-1/3">Batal</button>
@@ -1907,6 +1913,7 @@
         let currentLogMode = 'movement';
         let currentMasterMode = 'sarana';
         let repairMasterRows = [];
+        let repairIdentifiedId = '';
 
         function updateThemeControl() {
             const isDark = document.documentElement.classList.contains('dark-theme');
@@ -1953,13 +1960,9 @@
                 badge: 'CUSTOMER → PT API', badgeTone: 'success', group: 'pt_customer', direction: 'in',
                 title: 'Penerimaan dari Customer', desc: 'Part sarana kembali dari customer, klik "Selesai Unloading" ketika 1 muatan truk selesai di scan.', alur: '6', showCustomerUnloadingBtn: true
             },
-            'repair_box': {
-                badge: 'REPAIR BOX', badgeTone: 'warning', group: 'repair', direction: 'out',
-                title: 'Scan Repair Box', desc: 'Pilih jenis repair yang dilakukan, lalu scan QR sarana Box.', alur: 'repair', repairType: 'BOX'
-            },
-            'repair_kereta': {
-                badge: 'REPAIR KERETA', badgeTone: 'warning', group: 'repair', direction: 'in',
-                title: 'Scan Repair Kereta', desc: 'Pilih jenis repair yang dilakukan, lalu scan QR sarana Kereta.', alur: 'repair', repairType: 'KERETA'
+            'repair': {
+                badge: 'REPAIR SARANA', badgeTone: 'warning', group: 'repair', direction: 'out',
+                title: 'Pencatatan Repair Sarana', desc: 'Scan QR untuk menentukan sarana, lalu pilih jenis repair dan isi jumlahnya.', alur: 'repair'
             }
         };
 
@@ -1967,7 +1970,7 @@
             pt_vendor: { label: 'PT API ↔ Vendor', out: 'api_out', in: 'api_in' },
             vendor: { label: 'Station Vendor', out: 'vendor_out', in: 'vendor_in' },
             pt_customer: { label: 'PT API ↔ Customer', out: 'customer_out', in: 'customer_in' },
-            repair: { label: 'Repair Sarana', out: 'repair_box', in: 'repair_kereta', outLabel: 'Box', inLabel: 'Kereta' }
+            repair: { label: 'Repair Sarana', out: 'repair', in: 'repair' }
         };
 
         function isDesktopSidebarViewport() {
@@ -2318,6 +2321,7 @@
                 btn.classList.toggle('active', btn.dataset.direction === cfg.direction);
                 btn.disabled = !key || !canFlow(key);
             });
+            document.getElementById('station_direction_row').classList.toggle('hidden', cfg.alur === 'repair');
 
             const mobileSelect = document.getElementById('mobile_station_select');
             if (mobileSelect) mobileSelect.value = cfg.group;
@@ -2331,6 +2335,13 @@
             document.getElementById('station_vendor_box').classList.toggle('hidden', cfg.alur !== '1');
             document.getElementById('station_customer_box').classList.toggle('hidden', cfg.alur !== '5');
             document.getElementById('repair_type_box').classList.toggle('hidden', cfg.alur !== 'repair');
+            document.getElementById('station_camera_hint').textContent = cfg.alur === 'repair'
+                ? 'QR hanya digunakan untuk mengidentifikasi sarana. Data repair disimpan setelah jumlah diisi dan tombol simpan ditekan.'
+                : 'Hasil kamera dikirim otomatis. Pindahkan label setelah scan berhasil.';
+            if (cfg.alur === 'repair') {
+                submit.textContent = 'Simpan Pencatatan Repair';
+                resetRepairForm(false);
+            }
         }
 
         function setOverviewTab(tab) {
@@ -2447,11 +2458,18 @@
                         const data = await trackingRequest('/api/repair/types');
                         if (generation !== stationGeneration) return;
                         const list = document.getElementById('repair_type_list');
-                        list.innerHTML = data.types.length ? data.types.map((name, index) => `
-                            <label class="check-row rounded-xl border border-[#D9E6FA] bg-white p-3">
-                                <input type="checkbox" name="repair_type" value="${safeText(name)}">
-                                <span>${safeText(name)}</span>
-                            </label>`).join('') : '<p class="hint sm:col-span-2">Belum ada jenis repair. Hubungi admin.</p>';
+                        list.innerHTML = data.types.length ? data.types.map(item => `
+                            <div class="rounded-xl border border-[#D9E6FA] bg-white p-3">
+                                <label class="check-row">
+                                    <input type="checkbox" name="repair_type" value="${safeText(item.name)}" data-unit="${safeText(item.unit)}" disabled onchange="toggleRepairQuantity(this)">
+                                    <span class="flex-1">${safeText(item.name)}</span>
+                                    <span class="status-badge neutral">${safeText(item.unit)}</span>
+                                </label>
+                                <div class="repair-quantity-box hidden mt-3">
+                                    <label class="field-label">Jumlah (${safeText(item.unit)})</label>
+                                    <input type="text" inputmode="decimal" class="field repair-quantity" placeholder="Contoh: 1,5" autocomplete="off">
+                                </div>
+                            </div>`).join('') : '<p class="hint">Belum ada jenis repair. Hubungi admin.</p>';
                     } catch (error) {
                         setScanFeedback(error.message, 'error');
                         return;
@@ -2548,9 +2566,10 @@
             document.getElementById('log_tab_movement').classList.toggle('active', currentLogMode === 'movement');
             document.getElementById('log_tab_repair').classList.toggle('active', currentLogMode === 'repair');
             document.getElementById('log_panel_title').textContent = currentLogMode === 'repair' ? 'Log Repair' : 'Log Perpindahan Part';
+            document.getElementById('log_export_label').textContent = currentLogMode === 'repair' ? 'Ekspor Pencatatan' : 'Ekspor Excel';
             const header = document.querySelector('#overview_log_panel thead tr');
             header.innerHTML = currentLogMode === 'repair'
-                ? '<th>Log ID</th><th>ID Sarana</th><th>Jenis Repair &amp; PIC Scan</th><th>Nama Part</th><th>Waktu Pemindaian</th>'
+                ? '<th>Log ID</th><th>ID Sarana</th><th>Type</th><th>Jenis Repair &amp; PIC Scan</th><th>Nama Part</th><th>Waktu Pemindaian</th>'
                 : '<th>Log ID</th><th>ID Sarana</th><th>Alur / Event Scan</th><th>Vendor / Customer</th><th>Waktu Pemindaian</th>';
             loadAuditLogs();
         }
@@ -2565,13 +2584,16 @@
                 if (end) params.set('end_date', end);
                 if (params.toString()) url += '?' + params;
                 const data = await trackingRequest(url);
+                const detailText = log => Object.entries(log.Repair_Detail || {}).length
+                    ? Object.entries(log.Repair_Detail).map(([name, value]) => `${safeText(name)}: ${safeText(value.quantity)} ${safeText(value.unit)}`).join('<br>')
+                    : log.Jenis_Repair.map(safeText).join('<br>');
                 body.innerHTML = data.logs.length ? data.logs.map(log => `
-                    <tr><td class="font-mono text-[#5B6B8A]">#${safeText(log.id)}</td><td class="font-mono font-bold text-[#1F5FE0]">${safeText(log.ID_Sarana)}</td><td><div class="flex flex-wrap gap-1">${log.Jenis_Repair.map(item => `<span class="status-badge info">${safeText(item)}</span>`).join('')}</div><small class="mt-1 block font-bold text-[#5B6B8A]">PIC: ${safeText(log.PIC)}</small></td><td class="font-bold">${safeText(log.Nama_Sarana)} <small class="block text-[#5B6B8A]">${safeText(log.Type_Sarana)}</small></td><td class="font-mono text-[11px] text-[#5B6B8A]">${safeText(log.Waktu_Scan)}</td></tr>`).join('')
-                    : '<tr><td colspan="5" class="empty-state">Belum ada log repair pada rentang tanggal ini.</td></tr>';
-                if (mobileBody) mobileBody.innerHTML = data.logs.length ? data.logs.map(log => `<div class="part-card"><div class="flex justify-between gap-2"><b class="font-mono text-[#1F5FE0]">${safeText(log.ID_Sarana)}</b><span class="text-[11px]">${safeText(log.Waktu_Scan)}</span></div><p class="mt-2 text-sm font-bold">${log.Jenis_Repair.map(safeText).join(', ')}</p><p class="mt-1 text-xs text-[#5B6B8A]">PIC: ${safeText(log.PIC)} · ${safeText(log.Nama_Sarana)}</p></div>`).join('') : '<div class="empty-state">Belum ada log repair.</div>';
+                    <tr><td class="font-mono text-[#5B6B8A]">#${safeText(log.id)}</td><td class="font-mono font-bold text-[#1F5FE0]">${safeText(log.ID_Sarana)}</td><td><span class="status-badge neutral">${safeText(log.Type_Sarana || '-')}</span></td><td><div class="font-semibold leading-relaxed">${detailText(log)}</div><small class="mt-1 block font-bold text-[#5B6B8A]">PIC: ${safeText(log.PIC)}</small></td><td class="font-bold">${safeText(log.Nama_Sarana)}</td><td class="font-mono text-[11px] text-[#5B6B8A]">${safeText(log.Waktu_Scan)}</td></tr>`).join('')
+                    : '<tr><td colspan="6" class="empty-state">Belum ada log repair pada rentang tanggal ini.</td></tr>';
+                if (mobileBody) mobileBody.innerHTML = data.logs.length ? data.logs.map(log => `<div class="part-card"><div class="flex justify-between gap-2"><b class="font-mono text-[#1F5FE0]">${safeText(log.ID_Sarana)}</b><span class="text-[11px]">${safeText(log.Waktu_Scan)}</span></div><p class="mt-1 text-xs font-bold text-[#5B6B8A]">Type: ${safeText(log.Type_Sarana || '-')}</p><p class="mt-2 text-sm font-bold">${detailText(log)}</p><p class="mt-1 text-xs text-[#5B6B8A]">PIC: ${safeText(log.PIC)} · ${safeText(log.Nama_Sarana)}</p></div>`).join('') : '<div class="empty-state">Belum ada log repair.</div>';
                 return true;
             } catch (error) {
-                body.innerHTML = `<tr><td colspan="5" class="empty-state text-[#C62828]">Gagal memuat log repair: ${safeText(error.message)}</td></tr>`;
+                body.innerHTML = `<tr><td colspan="6" class="empty-state text-[#C62828]">Gagal memuat log repair: ${safeText(error.message)}</td></tr>`;
                 return false;
             }
         }
@@ -2642,7 +2664,7 @@
             loadAuditLogs();
         }
 
-        function exportLogsToExcel() {
+        async function exportLogsToExcel() {
             const start = document.getElementById('log_start_date').value;
             const end = document.getElementById('log_end_date').value;
 
@@ -2656,10 +2678,30 @@
                 return;
             }
 
+            if (currentLogMode === 'repair') {
+                try {
+                    const response = await fetch(`/api/repair/export-pencatatan.xlsx?start_date=${encodeURIComponent(start)}&end_date=${encodeURIComponent(end)}`);
+                    if (!response.ok) {
+                        const data = await response.json().catch(() => ({}));
+                        throw new Error(data.message || 'Gagal membuat rekap pencatatan repair.');
+                    }
+                    const blob = await response.blob();
+                    const url = URL.createObjectURL(blob);
+                    const link = document.createElement('a');
+                    link.href = url;
+                    link.download = `Rekap_Perbaikan_Kereta_${start}_s.d_${end}.xlsx`;
+                    document.body.appendChild(link);
+                    link.click();
+                    link.remove();
+                    setTimeout(() => URL.revokeObjectURL(url), 1000);
+                } catch (error) {
+                    await Swal.fire({icon: 'error', title: 'Ekspor gagal', text: error.message, customClass: {popup: 'app-swal'}});
+                }
+                return;
+            }
+
             const logRows = document.querySelectorAll('#overview_logs_body tr');
-            const excelData = [currentLogMode === 'repair'
-                ? ['Log ID', 'ID Sarana', 'Jenis Repair & PIC Scan', 'Nama Part', 'Waktu Pemindaian']
-                : ['Log ID', 'ID Sarana', 'Alur / Event Scan', 'Vendor / Customer', 'Waktu Pemindaian']];
+            const excelData = [['Log ID', 'ID Sarana', 'Alur / Event Scan', 'Vendor / Customer', 'Waktu Pemindaian']];
 
             logRows.forEach(row => {
                 const cells = row.querySelectorAll('td');
@@ -2686,7 +2728,7 @@
 
             const worksheet = XLSX.utils.aoa_to_sheet(excelData);
             const workbook = XLSX.utils.book_new();
-            const label = currentLogMode === 'repair' ? 'Log Repair' : 'Log Perpindahan';
+            const label = 'Log Perpindahan';
             XLSX.utils.book_append_sheet(workbook, worksheet, label);
             XLSX.writeFile(workbook, `${label.replaceAll(' ', '_')}_${start}_s.d_${end}.xlsx`);
         }
@@ -2695,7 +2737,7 @@
             return `
                 <p class="swal-help">Pilih bagian scan. Semua akun tetap bisa melihat Overview.</p>
                 <div class="access-groups">
-                    ${Object.entries(stationGroups).map(([key, group]) => {
+                    ${Object.entries(stationGroups).filter(([key]) => key !== 'repair').map(([key, group]) => {
                         const out = menuConfigs[group.out];
                         const inn = menuConfigs[group.in];
                         return `
@@ -2909,6 +2951,11 @@
             try {
                 const data = await trackingRequest('/api/admin/repair/master');
                 repairMasterRows = data.master || [];
+                const typeSelect = document.getElementById('repair_master_type');
+                const selectedType = typeSelect.value;
+                const types = [...new Set(repairMasterRows.map(row => row.Type_Sarana).filter(Boolean))].sort(naturalCompare);
+                typeSelect.replaceChildren(new Option('Semua Type', ''), ...types.map(type => new Option(type, type)));
+                if (types.includes(selectedType)) typeSelect.value = selectedType;
                 renderRepairMasterRows();
             } catch (error) {
                 document.getElementById('repair_master_body').innerHTML = `<tr><td colspan="8" class="empty-state text-[#C62828]">Gagal memuat master repair: ${safeText(error.message)}</td></tr>`;
@@ -2920,13 +2967,13 @@
                 const data = await trackingRequest('/api/repair/types');
                 const answer = await Swal.fire({
                     title: 'List Repair',
-                    html: `<div style="text-align:left"><label class="field-label">Tambah jenis repair</label><input id="repair_new_name" class="swal2-input" maxlength="100" placeholder="Contoh: Perbaikan roda"><label class="field-label" style="margin-top:18px">Jenis repair terdaftar</label><select id="repair_delete_name" class="swal2-select"><option value="">-- Pilih jenis repair --</option>${data.types.map(name => `<option value="${safeText(name)}">${safeText(name)}</option>`).join('')}</select></div>`,
+                    html: `<div style="text-align:left"><label class="field-label">Tambah jenis repair</label><input id="repair_new_name" class="swal2-input" maxlength="100" placeholder="Contoh: Perbaikan roda"><label class="field-label" style="margin-top:12px">Satuan</label><input id="repair_new_unit" class="swal2-input" maxlength="20" placeholder="Contoh: Pcs, Meter, Lbr"><label class="field-label" style="margin-top:18px">Jenis repair terdaftar</label><select id="repair_delete_name" class="swal2-select"><option value="">-- Pilih jenis repair --</option>${data.types.map(item => `<option value="${safeText(item.name)}">${safeText(item.name)} (${safeText(item.unit)})</option>`).join('')}</select></div>`,
                     showDenyButton: true, showCancelButton: true, confirmButtonText: 'Tambah', denyButtonText: 'Hapus Pilihan', cancelButtonText: 'Tutup', customClass: {popup: 'app-swal'},
-                    preConfirm: () => document.getElementById('repair_new_name').value,
+                    preConfirm: () => ({name: document.getElementById('repair_new_name').value, unit: document.getElementById('repair_new_unit').value}),
                     preDeny: () => document.getElementById('repair_delete_name').value
                 });
                 if (answer.isConfirmed) {
-                    const form = new FormData(); form.append('name', answer.value);
+                    const form = new FormData(); form.append('name', answer.value.name); form.append('unit', answer.value.unit);
                     const result = await trackingRequest('/api/admin/repair/types', {method: 'POST', body: form});
                     await Swal.fire({icon: 'success', text: result.message, customClass: {popup: 'app-swal'}});
                 } else if (answer.isDenied) {
@@ -3353,6 +3400,53 @@
             element.className = 'scan-feedback ' + stateClass + ' mb-3';
         }
 
+        function resetRepairForm(clearInput = true) {
+            repairIdentifiedId = '';
+            document.getElementById('repair_identity')?.classList.add('hidden');
+            document.querySelectorAll('input[name="repair_type"]').forEach(checkbox => {
+                checkbox.checked = false;
+                checkbox.disabled = true;
+                const container = checkbox.closest('.rounded-xl');
+                container?.querySelector('.repair-quantity-box')?.classList.add('hidden');
+                const quantity = container?.querySelector('.repair-quantity');
+                if (quantity) quantity.value = '';
+            });
+            if (clearInput) document.getElementById('station_id_input').value = '';
+        }
+
+        function toggleRepairQuantity(checkbox) {
+            const container = checkbox.closest('.rounded-xl');
+            const box = container?.querySelector('.repair-quantity-box');
+            const input = container?.querySelector('.repair-quantity');
+            box?.classList.toggle('hidden', !checkbox.checked);
+            if (checkbox.checked) input?.focus();
+            else if (input) input.value = '';
+        }
+
+        async function prepareRepairUnit(code = null) {
+            const input = document.getElementById('station_id_input');
+            const id = String(code ?? input.value).trim();
+            if (!id || scanRequestBusy || currentAlurVal !== 'repair') return;
+            scanRequestBusy = true;
+            input.value = id;
+            setScanFeedback('Memeriksa ID sarana ' + id + '…', 'sending');
+            try {
+                const data = await trackingRequest('/api/repair/unit?id_sarana=' + encodeURIComponent(id));
+                repairIdentifiedId = data.unit.ID_Sarana;
+                document.getElementById('repair_identity_name').textContent = data.unit.Nama_Sarana || '-';
+                document.getElementById('repair_identity_meta').textContent = `${data.unit.ID_Sarana} · Type: ${data.unit.Type_Sarana || '-'} · No: ${data.unit.No_Sarana || '-'}`;
+                document.getElementById('repair_identity').classList.remove('hidden');
+                document.querySelectorAll('input[name="repair_type"]').forEach(checkbox => { checkbox.disabled = false; });
+                setScanFeedback('Sarana ditemukan. Pilih jenis repair dan isi jumlahnya.', 'success');
+            } catch (error) {
+                resetRepairForm(false);
+                setScanFeedback(error.message, 'error');
+                await showScanResult(false, error.message);
+            } finally {
+                scanRequestBusy = false;
+            }
+        }
+
         function initStationScanner() {
             lastCameraCode = '';
             lastCameraSeenAt = 0;
@@ -3381,7 +3475,8 @@
                 lastCameraCode = code;
                 lastCameraSeenAt = time;
                 document.getElementById('station_id_input').value = code;
-                void submitCurrentStation(code);
+                if (currentAlurVal === 'repair') void prepareRepairUnit(code);
+                else void submitCurrentStation(code);
             }, () => {
                 if (Date.now() - lastCameraSeenAt > 800) lastCameraCode = '';
             });
@@ -3418,6 +3513,13 @@
             const id_sarana = (typeof cameraCode === 'string' ? cameraCode : document.getElementById('station_id_input').value).trim();
             if (!id_sarana || scanRequestBusy || !currentUser) return;
 
+            if (currentAlurVal === 'repair' && repairIdentifiedId !== id_sarana) {
+                const msg = 'Scan QR atau tekan Enter pada ID sarana terlebih dahulu.';
+                setScanFeedback(msg, 'error');
+                await showScanResult(false, msg);
+                return;
+            }
+
             const customer = currentAlurVal === '5' ? document.getElementById('station_customer').value : '';
             if (currentAlurVal === '5' && !customer) {
                 const msg = 'Pilih customer tujuan sebelum scan.';
@@ -3434,14 +3536,21 @@
                 return;
             }
 
-            const selectedRepairs = currentAlurVal === 'repair'
-                ? Array.from(document.querySelectorAll('input[name="repair_type"]:checked'), input => input.value)
-                : [];
-            if (currentAlurVal === 'repair' && !selectedRepairs.length) {
-                const msg = 'Pilih minimal satu jenis repair sebelum scan.';
-                setScanFeedback(msg, 'error');
-                await showScanResult(false, msg);
-                return;
+            const repairDetail = {};
+            if (currentAlurVal === 'repair') {
+                const checked = Array.from(document.querySelectorAll('input[name="repair_type"]:checked'));
+                if (!checked.length) {
+                    await showScanResult(false, 'Pilih minimal satu jenis repair.');
+                    return;
+                }
+                for (const checkbox of checked) {
+                    const quantity = checkbox.closest('.rounded-xl')?.querySelector('.repair-quantity')?.value.trim() || '';
+                    if (!/^\d+(?:[,.]\d+)?$/.test(quantity) || Number(quantity.replace(',', '.')) <= 0) {
+                        await showScanResult(false, `Isi jumlah ${checkbox.value} dengan angka lebih dari 0.`);
+                        return;
+                    }
+                    repairDetail[checkbox.value] = quantity;
+                }
             }
 
             scanRequestBusy = true;
@@ -3458,8 +3567,7 @@
             form.append('customer', customer);
             form.append('vendor', vendor);
             if (alur === 'repair') {
-                form.append('type_sarana', menuConfigs[currentStationKey].repairType);
-                form.append('jenis_repair', JSON.stringify(selectedRepairs));
+                form.append('repair_detail', JSON.stringify(repairDetail));
             }
 
             try {
@@ -3467,7 +3575,8 @@
                 const result = await response.json();
 
                 if (response.ok && currentAlurVal === alur && document.getElementById('station_id_input').value.trim() === id_sarana) {
-                    document.getElementById('station_id_input').value = '';
+                    if (alur === 'repair') resetRepairForm(true);
+                    else document.getElementById('station_id_input').value = '';
                 }
 
                 await showScanResult(response.ok, result.message || (response.ok ? 'Scan tersimpan.' : 'Scan ditolak.'));
@@ -3478,8 +3587,8 @@
                 scanRequestBusy = false;
                 isScanningLocked = false;
                 button.disabled = false;
-                button.textContent = 'Kirim ID Manual';
-                if (currentUser) setScanFeedback('Siap scan berikutnya. Pindahkan label yang sama dari kamera dahulu.');
+                button.textContent = alur === 'repair' ? 'Simpan Pencatatan Repair' : 'Kirim ID Manual';
+                if (currentUser) setScanFeedback(alur === 'repair' ? 'Siap scan sarana berikutnya.' : 'Siap scan berikutnya. Pindahkan label yang sama dari kamera dahulu.');
             }
         }
 
@@ -3688,7 +3797,16 @@
         }
 
         document.getElementById('station_id_input').addEventListener('keypress', e => {
-            if (e.key === 'Enter') submitCurrentStation();
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                if (currentAlurVal === 'repair') prepareRepairUnit();
+                else submitCurrentStation();
+            }
+        });
+        document.getElementById('station_id_input').addEventListener('input', e => {
+            if (currentAlurVal === 'repair' && repairIdentifiedId && e.target.value.trim() !== repairIdentifiedId) {
+                resetRepairForm(false);
+            }
         });
 
         function closeAddStokModal() {
@@ -3696,7 +3814,7 @@
             document.getElementById('add_prefix_id').value = '';
             document.getElementById('add_nama_sarana').value = '';
             document.getElementById('add_qty').value = '1';
-            document.getElementById('add_type_sarana').value = 'BOX';
+            document.getElementById('add_type_sarana').value = '';
         }
 
         async function handleAddStokSubmit(e) {

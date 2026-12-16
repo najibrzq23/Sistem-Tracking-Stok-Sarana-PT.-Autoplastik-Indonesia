@@ -132,7 +132,7 @@ class Sarana(Base):
     ID_Sarana = Column(String, primary_key=True)
     Nama_Sarana = Column(String)
     No_Sarana = Column(String)
-    Type_Sarana = Column(String(20), default='BOX', nullable=False)
+    Type_Sarana = Column(String(100), default='', nullable=False)
     Vendor = Column(String, default='-')
     Status_Saat_Ini = Column(String, default='AT_API')
     Customer = Column(String(100), default='', nullable=False)
@@ -152,6 +152,7 @@ class RepairType(Base):
     __tablename__ = 'repair_types'
 
     name = Column(String(100), primary_key=True)
+    unit = Column(String(20), default='Pcs', nullable=False)
     active = Column(Integer, default=1, nullable=False)
     created_at = Column(DateTime, default=now)
 
@@ -161,9 +162,10 @@ class RepairLog(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     ID_Sarana = Column(String, nullable=False, index=True)
     Jenis_Repair = Column(Text, nullable=False)
+    Repair_Detail = Column(Text, default='{}', nullable=False)
     PIC = Column(String(100), nullable=False)
     Nama_Sarana = Column(String(150), nullable=False)
-    Type_Sarana = Column(String(20), default='BOX', nullable=False)
+    Type_Sarana = Column(String(100), default='', nullable=False)
     Waktu_Scan = Column(DateTime, default=now, nullable=False, index=True)
 
 class User(Base):
@@ -290,6 +292,12 @@ def migrate_tracking_v2(connection):
             'API_Received_At': 'TIMESTAMP NULL',
             'Type_Sarana': "VARCHAR(20) NOT NULL DEFAULT 'BOX'",
         },
+        'repair_types': {
+            'unit': "VARCHAR(20) NOT NULL DEFAULT 'Pcs'",
+        },
+        'repair_logs': {
+            'Repair_Detail': "TEXT NOT NULL DEFAULT '{}'",
+        },
         'log_scan': {
             'Customer': "VARCHAR(100) NOT NULL DEFAULT ''",
         },
@@ -370,6 +378,39 @@ def migrate_tracking_v2(connection):
                 )
             session.flush()
 
+    if IS_POSTGRES:
+        connection.execute(text(
+            'ALTER TABLE "master_sarana" ALTER COLUMN "Type_Sarana" TYPE VARCHAR(100)'
+        ))
+        connection.execute(text(
+            'ALTER TABLE "repair_logs" ALTER COLUMN "Type_Sarana" TYPE VARCHAR(100)'
+        ))
+
+    repair_catalog = (
+        ('Plastik Vinyl', 'Meter'), ('Corrugated', 'Lbr'),
+        ('Sekat', 'Pcs'), ('Connecting Depan', 'Pcs'),
+        ('Connecting Belakang', 'Pcs'), ('Mangkok', 'Pcs'),
+        ('Besi Hollow', 'Meter'), ('Rangka', 'Pcs'),
+        ('Double Tape', 'Pcs'), ('Selang', 'Meter'),
+        ('Evafoam', 'Meter'), ('Tirai', 'Meter'), ('Cat', 'Meter'),
+        ('Stopper', 'Pcs'), ('Roda', 'Pcs'), ('Engsel', 'Pcs'),
+        ('Tali Karet', 'Pcs'),
+    )
+    if ('repair_types', 'unit') in added:
+        with Session(bind=connection) as session:
+            catalog_names = {name for name, _ in repair_catalog}
+            for item in session.query(RepairType):
+                if item.name not in catalog_names:
+                    item.active = 0
+            for name, unit in repair_catalog:
+                item = session.get(RepairType, name)
+                if item:
+                    item.unit = unit
+                    item.active = 1
+                else:
+                    session.add(RepairType(name=name, unit=unit))
+            session.flush()
+
 def init_db():
     # Lock PostgreSQL juga melindungi inisialisasi beberapa cold start sekaligus.
     with engine.begin() as connection:
@@ -407,12 +448,15 @@ def init_db():
                     session.flush()
 
             if not session.query(RepairType).first():
-                for name in (
-                    'Perbaikan Roda',
-                    'Perbaikan Handle',
-                    'Pengelasan Rangka',
-                    'Penggantian Label',
-                    'Pengecatan Ulang',
+                for name, unit in (
+                    ('Plastik Vinyl', 'Meter'), ('Corrugated', 'Lbr'),
+                    ('Sekat', 'Pcs'), ('Connecting Depan', 'Pcs'),
+                    ('Connecting Belakang', 'Pcs'), ('Mangkok', 'Pcs'),
+                    ('Besi Hollow', 'Meter'), ('Rangka', 'Pcs'),
+                    ('Double Tape', 'Pcs'), ('Selang', 'Meter'),
+                    ('Evafoam', 'Meter'), ('Tirai', 'Meter'), ('Cat', 'Meter'),
+                    ('Stopper', 'Pcs'), ('Roda', 'Pcs'), ('Engsel', 'Pcs'),
+                    ('Tali Karet', 'Pcs'),
                 ):
-                    session.add(RepairType(name=name))
+                    session.add(RepairType(name=name, unit=unit))
                 session.flush()
