@@ -1678,10 +1678,6 @@
                 <div id="view_qrcode" class="hidden">
                     <div class="grid grid-cols-1 gap-5 lg:grid-cols-12">
                         <section class="app-card p-4 sm:p-5 lg:col-span-3">
-                            <div class="mb-4">
-                                <label class="field-label" for="qr_part_search">Cari</label>
-                                <input type="search" id="qr_part_search" class="field" placeholder="Cari nama, ID, prefix, no, atau type" oninput="filterQRPartOptions()" autocomplete="off">
-                            </div>
                             <div>
                                 <label class="field-label" for="qr_select_part">Jenis part</label>
                                 <select id="qr_select_part" onchange="generateBatchQRCodeA4()" class="field font-bold">
@@ -3353,39 +3349,6 @@
         }
 
         let masterSaranaList = [];
-        let qrFilteredPartNames = [];
-
-        function rebuildQRPartOptions() {
-            const qrSelect = document.getElementById('qr_select_part');
-            const search = document.getElementById('qr_part_search').value.trim().toLowerCase();
-            const previousSelection = qrSelect.value;
-            const matchingUnits = masterSaranaList.filter(item => {
-                if (!search) return true;
-                return [item.Nama_Sarana, item.ID_Sarana, item.No_Sarana, item.Type_Sarana]
-                    .join(' ').toLowerCase().includes(search);
-            });
-            qrFilteredPartNames = [...new Set(matchingUnits.map(item => item.Nama_Sarana).filter(Boolean))]
-                .sort((a, b) => a.localeCompare(b, 'id', {sensitivity: 'base'}));
-            qrSelect.replaceChildren(new Option(
-                qrFilteredPartNames.length ? '-- Pilih Jenis Part / Sarana --' : '-- Data tidak ditemukan --',
-                ''
-            ));
-            qrFilteredPartNames.forEach(partName => {
-                const count = masterSaranaList.filter(item => item.Nama_Sarana === partName).length;
-                qrSelect.appendChild(new Option(`${partName} (${count} Unit)`, partName));
-            });
-            if (qrFilteredPartNames.includes(previousSelection)) qrSelect.value = previousSelection;
-            return Boolean(qrSelect.value);
-        }
-
-        function filterQRPartOptions() {
-            const selectionKept = rebuildQRPartOptions();
-            if (selectionKept) generateBatchQRCodeA4();
-            else {
-                document.getElementById('a4_preview_wrapper').innerHTML = `<div class="empty-state py-12">${qrFilteredPartNames.length ? 'Pilih jenis part dari hasil pencarian untuk menampilkan QR Code.' : 'Jenis part yang dicari tidak ditemukan.'}</div>`;
-                updateQRSummary();
-            }
-        }
 
         async function loadMasterToQRSelect() {
             const qrSelect = document.getElementById('qr_select_part');
@@ -3396,8 +3359,16 @@
             try {
                 const data = await trackingRequest('/api/admin/sarana/options');
                 masterSaranaList = Array.isArray(data.units) ? data.units : [];
-                rebuildQRPartOptions();
-                if (qrFilteredPartNames.includes(previousSelection)) qrSelect.value = previousSelection;
+                qrSelect.replaceChildren(new Option('-- Pilih Jenis Part / Sarana --', ''));
+
+                const uniqueParts = [...new Set(masterSaranaList.map(item => item.Nama_Sarana).filter(Boolean))]
+                    .sort((a, b) => a.localeCompare(b, 'id', {sensitivity: 'base'}));
+                uniqueParts.forEach(partName => {
+                    const count = masterSaranaList.filter(m => m.Nama_Sarana === partName).length;
+                    qrSelect.appendChild(new Option(`${partName} (${count} Unit)`, partName));
+                });
+
+                if (uniqueParts.includes(previousSelection)) qrSelect.value = previousSelection;
                 updateQRSummary();
                 return true;
             } catch (e) {
@@ -3416,10 +3387,7 @@
             const selectedPart = document.getElementById('qr_select_part').value;
             if (!summary) return;
             if (!selectedPart) {
-                const search = document.getElementById('qr_part_search').value.trim();
-                summary.textContent = search
-                    ? `${qrFilteredPartNames.length} jenis part ditemukan.`
-                    : 'Pilih jenis part untuk melihat jumlah label.';
+                summary.textContent = 'Pilih jenis part untuk melihat jumlah label.';
                 return;
             }
             const units = masterSaranaList.filter(m => m.Nama_Sarana === selectedPart);
