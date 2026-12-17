@@ -876,7 +876,7 @@
                 min-height: 297mm !important;
                 max-height: 297mm !important;
                 margin: 0 !important;
-                padding: 9mm !important;
+                padding: 7mm !important;
                 overflow: hidden !important;
                 border: 0 !important;
                 border-radius: 0 !important;
@@ -899,9 +899,9 @@
                 min-height: 0 !important;
                 display: grid !important;
                 grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
-                grid-template-rows: repeat(4, minmax(0, 1fr)) !important;
+                grid-template-rows: repeat(5, minmax(0, 1fr)) !important;
                 grid-auto-flow: row !important;
-                gap: 3mm !important;
+                gap: 2.5mm 3mm !important;
                 overflow: hidden !important;
             }
             .qr-label-card {
@@ -3390,8 +3390,8 @@
                 return;
             }
             const units = masterSaranaList.filter(m => m.Nama_Sarana === selectedPart);
-            const pages = Math.ceil(units.length / 12);
-            summary.textContent = `${units.length} label · 12 label per halaman A4 · ${pages} halaman`;
+            const pages = Math.ceil(units.length / 15);
+            summary.textContent = `${units.length} label · 15 label per halaman A4 (3 × 5) · ${pages} halaman`;
         }
 
         function generateBatchQRCodeA4() {
@@ -3411,7 +3411,7 @@
                 return;
             }
 
-            const ITEMS_PER_PAGE = 12;
+            const ITEMS_PER_PAGE = 15;
             const totalPages = Math.ceil(filteredUnits.length / ITEMS_PER_PAGE);
 
             for (let page = 0; page < totalPages; page++) {
