@@ -1000,9 +1000,9 @@ def add_batch(
     )
 
     require(
-        1 <= qty <= 100
+        1 <= qty <= 500
         and 0 < len(name) <= 150,
-        'Jumlah 1–100 dan nama wajib diisi.',
+        'Jumlah 1–500 dan nama wajib diisi.',
     )
     require(0 < len(sarana_type) <= 100, 'Type sarana wajib diisi, maksimal 100 karakter.')
 
@@ -1450,6 +1450,8 @@ def repair_master():
                 'Detail_Repair': [escaped(value) for value in repair_detail_labels(repair)] if repair else [],
                 'Terakhir_Repair': repair.Waktu_Scan.strftime('%Y-%m-%d %H:%M:%S') if repair else '',
                 'Days_Since_Repair': max(0, (now() - repair.Waktu_Scan).days) if repair else None,
+                'Last_Scan_At': unit.Last_Scan_At.strftime('%Y-%m-%d %H:%M:%S') if unit.Last_Scan_At else '',
+                'Days_Since_Scan': max(0, (now() - unit.Last_Scan_At).days) if unit.Last_Scan_At else None,
             })
         return {'status': 'success', 'master': rows}
 

@@ -1476,7 +1476,11 @@
                                 </button>
                             </div>
                         </div>
-                        <div id="master_sarana_filter" class="mt-4 grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,280px)_1fr] md:items-end">
+                        <div id="master_sarana_filter" class="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2 md:items-end">
+                            <div>
+                                <label class="field-label" for="master_search">Cari</label>
+                                <input id="master_search" type="search" class="field" placeholder="Cari ID, nama, no, type, atau lokasi" oninput="renderMasterRows()">
+                            </div>
                             <div>
                                 <label class="field-label" for="master_sort">Urutkan master</label>
                                 <select id="master_sort" onchange="renderMasterRows()" class="field">
@@ -1484,16 +1488,20 @@
                                     <option value="idle">FIFO: Paling lama tidak dipakai</option>
                                 </select>
                             </div>
-                            <p class="hint md:pb-2">FIFO memakai waktu scan terakhir yang paling lama. Sarana yang belum pernah scan belum memiliki umur pemakaian yang diketahui.</p>
+                            <p class="hint md:col-span-2">FIFO memakai waktu scan terakhir yang paling lama. Sarana yang belum pernah scan belum memiliki umur pemakaian yang diketahui.</p>
                         </div>
-                        <div id="master_repair_filter" class="mt-4 hidden grid-cols-1 gap-3 md:grid-cols-2">
+                        <div id="master_repair_filter" class="mt-4 hidden grid-cols-1 gap-3 md:grid-cols-3">
                             <div>
-                                <label class="field-label" for="repair_master_search">Filter</label>
+                                <label class="field-label" for="repair_master_search">Cari</label>
                                 <input id="repair_master_search" type="search" class="field" placeholder="Cari ID, nama, no, atau detail repair" oninput="renderRepairMasterRows()">
                             </div>
                             <div>
-                                <label class="field-label" for="repair_master_type">Type sarana</label>
+                                <label class="field-label" for="repair_master_type">Filter</label>
                                 <select id="repair_master_type" class="field" onchange="renderRepairMasterRows()"><option value="">Semua Type</option></select>
+                            </div>
+                            <div>
+                                <label class="field-label" for="repair_master_sort">Urutkan</label>
+                                <select id="repair_master_sort" class="field" onchange="renderRepairMasterRows()"><option value="idle">FIFO: Sejak scan paling lama</option><option value="id">ID Sarana</option></select>
                             </div>
                         </div>
                     </section>
@@ -1765,7 +1773,7 @@
                 </div>
                 <div>
                     <label class="field-label" for="add_qty">Total QTY (unit)</label>
-                    <input type="number" id="add_qty" min="1" max="100" value="1" required class="field">
+                    <input type="number" id="add_qty" min="1" max="500" value="1" required class="field">
                     <p class="hint mt-1">Sarana common. Tujuan dipilih pada saat scan keluar.</p>
                 </div>
                 <div>
@@ -2894,9 +2902,18 @@
         }
 
         function renderMasterRows() {
-            const rows = [...masterRows];
+            const search = document.getElementById('master_search').value.trim().toLowerCase();
+            const rows = masterRows.filter(row => {
+                const haystack = [
+                    row.ID_Sarana, row.Nama_Sarana, row.No_Sarana,
+                    row.Type_Sarana, row.Lokasi_Mitra, row.Status_Saat_Ini,
+                ].join(' ').toLowerCase();
+                return !search || haystack.includes(search);
+            });
             if (document.getElementById('master_sort').value === 'idle') {
                 rows.sort((a, b) => (b.Days_Since_Scan ?? -1) - (a.Days_Since_Scan ?? -1));
+            } else {
+                rows.sort((a, b) => naturalCompare(a.ID_Sarana, b.ID_Sarana));
             }
 
             const badge = document.getElementById('master_total_badge');
@@ -2938,13 +2955,19 @@
         function renderRepairMasterRows() {
             const search = document.getElementById('repair_master_search').value.trim().toLowerCase();
             const type = document.getElementById('repair_master_type').value;
+            const sort = document.getElementById('repair_master_sort').value;
             const rows = repairMasterRows.filter(row => {
-                const haystack = [row.ID_Sarana, row.Nama_Sarana, row.No_Sarana, ...(row.Detail_Repair || [])].join(' ').toLowerCase();
+                const haystack = [row.ID_Sarana, row.Nama_Sarana, row.No_Sarana, row.Type_Sarana, ...(row.Detail_Repair || [])].join(' ').toLowerCase();
                 return (!search || haystack.includes(search)) && (!type || row.Type_Sarana === type);
             });
+            if (sort === 'idle') {
+                rows.sort((a, b) => (b.Days_Since_Scan ?? -1) - (a.Days_Since_Scan ?? -1) || naturalCompare(a.ID_Sarana, b.ID_Sarana));
+            } else {
+                rows.sort((a, b) => naturalCompare(a.ID_Sarana, b.ID_Sarana));
+            }
             document.getElementById('repair_master_total_badge').textContent = `${rows.length} Unit`;
             document.getElementById('repair_master_body').innerHTML = rows.length ? rows.map(row => `
-                <tr><td class="font-mono font-bold text-[#1F5FE0]">${safeText(row.ID_Sarana)}</td><td class="font-bold">${safeText(row.Nama_Sarana)}</td><td>${safeText(row.No_Sarana || '-')}</td><td><span class="status-badge neutral">${safeText(row.Type_Sarana)}</span></td><td>${row.Status === 'CLOSED' ? '<span class="status-badge success">CLOSED</span>' : '<span class="status-badge neutral">-</span>'}</td><td>${(row.Detail_Repair || []).length ? row.Detail_Repair.map(item => `<span class="status-badge info mr-1 mb-1">${safeText(item)}</span>`).join('') : '-'}</td><td>${safeText(row.Terakhir_Repair || 'Belum pernah repair')}</td><td>${row.Days_Since_Repair == null ? '-' : safeText(row.Days_Since_Repair) + ' hari'}</td></tr>`).join('') : '<tr><td colspan="8" class="empty-state">Data repair tidak ditemukan.</td></tr>';
+                <tr><td class="font-mono font-bold text-[#1F5FE0]">${safeText(row.ID_Sarana)}</td><td class="font-bold">${safeText(row.Nama_Sarana)}</td><td>${safeText(row.No_Sarana || '-')}</td><td><span class="status-badge neutral">${safeText(row.Type_Sarana)}</span></td><td>${row.Status === 'CLOSED' ? '<span class="status-badge success">CLOSED</span>' : '<span class="status-badge neutral">-</span>'}</td><td>${(row.Detail_Repair || []).length ? row.Detail_Repair.map(item => `<span class="status-badge info mr-1 mb-1">${safeText(item)}</span>`).join('') : '-'}</td><td>${safeText(row.Terakhir_Repair || 'Belum pernah repair')}</td><td>${row.Days_Since_Scan == null ? '-' : safeText(row.Days_Since_Scan) + ' hari'}</td></tr>`).join('') : '<tr><td colspan="8" class="empty-state">Data repair tidak ditemukan.</td></tr>';
         }
 
         async function loadRepairMaster() {
