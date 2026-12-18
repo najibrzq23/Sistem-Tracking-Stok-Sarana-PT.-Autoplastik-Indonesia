@@ -766,11 +766,14 @@ def dashboard():
                 continue
 
             name = unit.Nama_Sarana or 'Tanpa Nama Part'
+            sarana_type = unit.Type_Sarana or 'Tanpa Type'
+            group_key = (name, sarana_type)
 
             group = grouped.setdefault(
-                name,
+                group_key,
                 dict(
                     Nama_Part=escaped(name),
+                    Type_Sarana=escaped(sarana_type),
                     Total_QTY=0,
                     PT_API=0,
                     Truck=0,

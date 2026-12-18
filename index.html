@@ -1299,6 +1299,7 @@
                                     <thead>
                                         <tr>
                                             <th>Nama Part</th>
+                                            <th>Type</th>
                                             <th class="text-center">Total</th>
                                             <th class="text-center">PT API</th>
                                             <th class="text-center">Truk</th>
@@ -3717,6 +3718,7 @@
                                 <span class="part-dot ${isSelisih ? 'part-dot-danger' : 'part-dot-live'}" aria-hidden="true"></span>
                                 ${safeText(item.Nama_Part)}
                             </td>
+                            <td><span class="status-badge neutral">${safeText(item.Type_Sarana || 'Tanpa Type')}</span></td>
                             <td class="num text-[#0B1F44]">${item.Total_QTY}</td>
                             <td class="num text-[#1F5FE0]">${item.PT_API}</td>
                             <td class="num text-[#B45F06]">${item.Truck}</td>
@@ -3736,7 +3738,7 @@
                         mobileBody.innerHTML += `
                             <div class="part-card">
                                 <div class="flex items-start justify-between gap-2">
-                                    <h3 class="text-sm font-black leading-tight text-[#0B1F44]"><span class="part-dot ${isSelisih ? 'part-dot-danger' : 'part-dot-live'}" aria-hidden="true"></span>${safeText(item.Nama_Part)}</h3>
+                                    <div class="min-w-0"><h3 class="text-sm font-black leading-tight text-[#0B1F44]"><span class="part-dot ${isSelisih ? 'part-dot-danger' : 'part-dot-live'}" aria-hidden="true"></span>${safeText(item.Nama_Part)}</h3><span class="status-badge neutral mt-2">${safeText(item.Type_Sarana || 'Tanpa Type')}</span></div>
                                     ${statusBadge}
                                 </div>
                                 <div class="part-metrics">
@@ -3760,7 +3762,7 @@
                             <div class="warning-item">
                                 <div class="min-w-0 flex-1">
                                     <div class="flex flex-wrap items-center gap-2">
-                                        <span class="warning-part">${safeText(item.Nama_Part)}</span>
+                                        <span class="warning-part">${safeText(item.Nama_Part)} · ${safeText(item.Type_Sarana || 'Tanpa Type')}</span>
                                         <span class="warning-badge">${safeText(lostLabel)}</span>
                                     </div>
                                     <p class="warning-sub">Terdeteksi Hilang / Tertinggal</p>
@@ -3786,7 +3788,7 @@
                 }
 
                 if (!data.length) {
-                    tbody.innerHTML = `<tr><td colspan="7" class="empty-state">Belum ada data stok.</td></tr>`;
+                    tbody.innerHTML = `<tr><td colspan="8" class="empty-state">Belum ada data stok.</td></tr>`;
                     if (mobileBody) mobileBody.innerHTML = `<div class="empty-state">Belum ada data stok.</div>`;
                 }
             } catch (e) {
